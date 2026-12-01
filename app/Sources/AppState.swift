@@ -333,7 +333,26 @@ final class AppState: ObservableObject {
         }
     }
 
+    private var recentOpens: [String: Date] = [:]
+
+    /// Writes what came in from "Share"/"Open in" to Documents/open-log.txt (visible in the Files app).
+    func openLog(_ line: String) {
+        let f = Paths.documents.appendingPathComponent("open-log.txt")
+        let df = ISO8601DateFormatter()
+        let text = df.string(from: Date()) + " " + line + "\n"
+        if let h = try? FileHandle(forWritingTo: f) {
+            h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close()
+        } else {
+            try? Data(text.utf8).write(to: f)
+        }
+    }
+
     func handleOpen(_ url: URL) {
+        // The same URL can come from both the scene delegate and SwiftUI's onOpenURL.
+        let key = url.absoluteString
+        if let t = recentOpens[key], Date().timeIntervalSince(t) < 10 { return }
+        recentOpens[key] = Date()
+        if url.isFileURL { openLog("open " + url.path) }
         if url.scheme == "sayosign" {
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
             let q = comps?.queryItems ?? []
@@ -367,7 +386,9 @@ final class AppState: ObservableObject {
         case "ipa", "tipa":
             tab = 0
             // Take the file out of Documents/Inbox right away, so the Inbox scan cannot import it twice.
-            guard let local = claimIncoming(url) else { return }
+            show(LF("Importing %@", url.lastPathComponent))
+            guard let local = claimIncoming(url) else { openLog("could not take " + url.path); return }
+            openLog("taken -> " + local.lastPathComponent)
             Task {
                 await self.importIPA(local, source: "Files")
                 try? Paths.fm.removeItem(at: local)
@@ -607,10 +628,13 @@ final class AppState: ObservableObject {
     func claimIncoming(_ url: URL) -> URL? {
         let fm = Paths.fm
         let dst = Paths.work.appendingPathComponent(UUID().uuidString + "." + url.pathExtension.lowercased())
-        let mine = url.standardizedFileURL.path.hasPrefix(Paths.documents.standardizedFileURL.path)
-            || url.standardizedFileURL.path.hasPrefix(fm.temporaryDirectory.standardizedFileURL.path)
+        func real(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
+        let home = real(URL(fileURLWithPath: NSHomeDirectory()))
+        let mine = real(url).hasPrefix(home + "/")
         if mine {
-            return (try? fm.moveItem(at: url, to: dst)) != nil ? dst : nil
+            if (try? fm.moveItem(at: url, to: dst)) != nil { return dst }
+            // Not movable (e.g. a read-only Inbox): fall through and copy it.
+            if !fm.fileExists(atPath: url.path) { return nil }
         }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -628,9 +652,14 @@ final class AppState: ObservableObject {
         let fm = Paths.fm
         let docs = Paths.documents
         // Files shared to SayoSign land in Documents/Inbox; pick up any that the open-URL call did not bring in.
-        let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
-        let shared = ((try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? [])
+        // Scene-based apps get them in tmp/<bundle id>-Inbox instead.
+        var inboxes = [docs.appendingPathComponent("Inbox", isDirectory: true)]
+        let tmp = fm.temporaryDirectory
+        inboxes += ((try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasSuffix("-Inbox") }
+        let shared = inboxes.flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
             .filter { ["ipa", "tipa"].contains($0.pathExtension.lowercased()) }
+        for u in shared { openLog("found in inbox " + u.path) }
         guard let top = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) else { return }
         let items = top + shared
         var p12: URL?

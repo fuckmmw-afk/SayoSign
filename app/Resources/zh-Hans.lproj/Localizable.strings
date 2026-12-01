@@ -96,6 +96,7 @@
 "Import from Files" = "从“文件”导入";
 "Imported" = "已导入";
 "Imported %@" = "已导入 %@";
+"Importing %@" = "正在导入 %@…";
 "Importing" = "导入中";
 "Injecting tweaks" = "正在注入插件";
 "Install" = "安装";

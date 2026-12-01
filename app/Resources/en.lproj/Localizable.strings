@@ -96,6 +96,7 @@
 "Import from Files" = "Import from Files";
 "Imported" = "Imported";
 "Imported %@" = "Imported %@";
+"Importing %@" = "Importing %@…";
 "Importing" = "Importing";
 "Injecting tweaks" = "Injecting tweaks";
 "Install" = "Install";

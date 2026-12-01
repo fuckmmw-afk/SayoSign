@@ -96,6 +96,7 @@
 "Import from Files" = "Импорт из Файлов";
 "Imported" = "Импорт";
 "Imported %@" = "Импортировано: %@";
+"Importing %@" = "Импорт: %@…";
 "Importing" = "Импорт";
 "Injecting tweaks" = "Встраиваю твики";
 "Install" = "Установить";

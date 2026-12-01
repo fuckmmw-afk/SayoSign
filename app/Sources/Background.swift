@@ -10,6 +10,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    // Our own scene delegate as well, so files from "Share" → SayoSign reach handleOpen even when
+    // SwiftUI's onOpenURL does not fire (it is unreliable on a cold start).
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let c = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        c.delegateClass = SceneDelegate.self
+        return c
+    }
+
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == Downloader.identifier else { completionHandler(); return }
         Downloader.shared.backgroundCompletion = completionHandler
@@ -63,5 +72,21 @@ enum BackgroundRefresh {
             fired = true
             return true
         }
+    }
+}
+
+final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        let urls = connectionOptions.urlContexts.map(\.url)
+        guard !urls.isEmpty else { return }
+        // Let the SwiftUI view tree come up first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            Task { @MainActor in urls.forEach { AppState.shared.handleOpen($0) } }
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        let urls = URLContexts.map(\.url)
+        Task { @MainActor in urls.forEach { AppState.shared.handleOpen($0) } }
     }
 }
