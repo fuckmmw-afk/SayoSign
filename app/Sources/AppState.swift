@@ -335,16 +335,36 @@ final class AppState: ObservableObject {
 
     private var recentOpens: [String: Date] = [:]
 
-    /// Writes what came in from "Share"/"Open in" to Documents/open-log.txt (visible in the Files app).
+    /// What came in through "Share"/"Open in", shown in Settings → «Получение файлов».
+    @Published var incomingLog: [String] = UserDefaults.standard.stringArray(forKey: "incomingLog") ?? []
+
     func openLog(_ line: String) {
-        let f = Paths.documents.appendingPathComponent("open-log.txt")
-        let df = ISO8601DateFormatter()
-        let text = df.string(from: Date()) + " " + line + "\n"
-        if let h = try? FileHandle(forWritingTo: f) {
-            h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close()
-        } else {
-            try? Data(text.utf8).write(to: f)
-        }
+        let df = DateFormatter()
+        df.dateFormat = "dd.MM HH:mm:ss"
+        incomingLog.append(df.string(from: Date()) + "  " + line)
+        if incomingLog.count > 200 { incomingLog.removeFirst(incomingLog.count - 200) }
+        UserDefaults.standard.set(incomingLog, forKey: "incomingLog")
+    }
+
+    private static var seenInbox = Set<String>()
+
+    func clearIncomingLog() {
+        incomingLog = []
+        UserDefaults.standard.removeObject(forKey: "incomingLog")
+    }
+
+    /// True for a ZIP archive (an IPA is one), whatever the file is called.
+    nonisolated static func looksLikeZip(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        let d = h.readData(ofLength: 4)
+        return d.count == 4 && d[d.startIndex] == 0x50 && d[d.startIndex + 1] == 0x4B && d[d.startIndex + 2] == 0x03 && d[d.startIndex + 3] == 0x04
+    }
+
+    nonisolated static func fileInfo(_ url: URL) -> String {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? -1
+        let type = (try? url.resourceValues(forKeys: [.typeIdentifierKey]).typeIdentifier) ?? "?"
+        return "«\(url.lastPathComponent)» \(size >= 0 ? ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) : "нет доступа"), \(type)"
     }
 
     func handleOpen(_ url: URL) {
@@ -352,7 +372,13 @@ final class AppState: ObservableObject {
         let key = url.absoluteString
         if let t = recentOpens[key], Date().timeIntervalSince(t) < 10 { return }
         recentOpens[key] = Date()
-        if url.isFileURL { openLog("open " + url.path) }
+        if url.isFileURL {
+            let scoped = url.startAccessingSecurityScopedResource()
+            openLog("получен файл " + AppState.fileInfo(url) + " в " + url.deletingLastPathComponent().path)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        } else {
+            openLog("получена ссылка " + String(url.absoluteString.prefix(120)))
+        }
         if url.scheme == "sayosign" {
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
             let q = comps?.queryItems ?? []
@@ -381,14 +407,20 @@ final class AppState: ObservableObject {
             }
             return
         }
-        let ext = url.pathExtension.lowercased()
+        var ext = url.pathExtension.lowercased()
+        if url.isFileURL, !["ipa", "tipa", "p12", "pfx", "mobileprovision", "deb", "dylib"].contains(ext) {
+            // Telegram and others can hand over "gtok 2.6.1" with no .ipa at the end: look inside instead.
+            let scoped = url.startAccessingSecurityScopedResource()
+            if AppState.looksLikeZip(url) { ext = "ipa"; openLog("имя без .ipa, но это ZIP — импортирую как IPA") }
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
         switch ext {
         case "ipa", "tipa":
             tab = 0
             // Take the file out of Documents/Inbox right away, so the Inbox scan cannot import it twice.
             show(LF("Importing %@", url.lastPathComponent))
-            guard let local = claimIncoming(url) else { openLog("could not take " + url.path); return }
-            openLog("taken -> " + local.lastPathComponent)
+            guard let local = claimIncoming(url, ext: "ipa") else { openLog("не удалось забрать файл (уже забран при сканировании?)"); return }
+            openLog("файл забран, импорт…")
             Task {
                 await self.importIPA(local, source: "Files")
                 try? Paths.fm.removeItem(at: local)
@@ -404,6 +436,7 @@ final class AppState: ObservableObject {
             if scoped { url.stopAccessingSecurityScopedResource() }
             show(LF("Saved tweak %@", url.lastPathComponent))
         default:
+            openLog("неподдерживаемый файл")
             show(L("Unsupported file"))
         }
     }
@@ -625,9 +658,9 @@ final class AppState: ObservableObject {
 
     /// Moves a file iOS handed over ("Share" → SayoSign, "Open in") into Work, or copies it when it is not ours to move.
     /// Returns nil when another path already took it (the Inbox scan and onOpenURL can race at launch).
-    func claimIncoming(_ url: URL) -> URL? {
+    func claimIncoming(_ url: URL, ext: String? = nil) -> URL? {
         let fm = Paths.fm
-        let dst = Paths.work.appendingPathComponent(UUID().uuidString + "." + url.pathExtension.lowercased())
+        let dst = Paths.work.appendingPathComponent(UUID().uuidString + "." + (ext ?? url.pathExtension.lowercased()))
         func real(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
         let home = real(URL(fileURLWithPath: NSHomeDirectory()))
         let mine = real(url).hasPrefix(home + "/")
@@ -657,9 +690,19 @@ final class AppState: ObservableObject {
         let tmp = fm.temporaryDirectory
         inboxes += ((try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasSuffix("-Inbox") }
-        let shared = inboxes.flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
-            .filter { ["ipa", "tipa"].contains($0.pathExtension.lowercased()) }
-        for u in shared { openLog("found in inbox " + u.path) }
+        let inboxFiles = inboxes.flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+        try? fm.removeItem(at: docs.appendingPathComponent("open-log.txt")) // 1.5.4 wrote one there
+        for u in inboxFiles where !AppState.seenInbox.contains(u.path) {
+            AppState.seenInbox.insert(u.path)
+            openLog("во входящих: " + AppState.fileInfo(u))
+        }
+        // An IPA by name, or any ZIP there (shared files can arrive without the .ipa ending).
+        var shared: [URL] = []
+        for u in inboxFiles where ["ipa", "tipa"].contains(u.pathExtension.lowercased()) || AppState.looksLikeZip(u) {
+            if ["ipa", "tipa"].contains(u.pathExtension.lowercased()) { shared.append(u); continue }
+            let named = u.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".ipa")
+            if (try? fm.moveItem(at: u, to: named)) != nil { shared.append(named) }
+        }
         guard let top = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) else { return }
         let items = top + shared
         var p12: URL?

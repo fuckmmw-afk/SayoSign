@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
@@ -231,6 +232,21 @@ struct SettingsView: View {
                         }
                     }
                     Button(L("Refresh")) { installLog = InstallServer.shared.logLines() }
+                }
+
+                Section(header: Text("Получение файлов"), footer: Text("Что пришло через «Поделиться» и «Открыть в». Если IPA не появилась в библиотеке, скопируй и пришли этот журнал.")) {
+                    if state.incomingLog.isEmpty {
+                        Text("Пока ничего не приходило").font(.caption).foregroundColor(.secondary)
+                    } else {
+                        ForEach(Array(state.incomingLog.suffix(60).enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                        Button("Скопировать журнал") {
+                            UIPasteboard.general.string = state.incomingLog.joined(separator: "\n")
+                            state.show("Скопировано")
+                        }
+                        Button("Очистить журнал", role: .destructive) { state.clearIncomingLog() }
+                    }
                 }
 
                 Section(header: Text(L("About"))) {

@@ -78,6 +78,10 @@ enum BackgroundRefresh {
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         let urls = connectionOptions.urlContexts.map(\.url)
+        let docs = connectionOptions.userActivities.count
+        Task { @MainActor in
+            AppState.shared.openLog("запуск: ссылок \(urls.count), activity \(docs)")
+        }
         guard !urls.isEmpty else { return }
         // Let the SwiftUI view tree come up first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -87,6 +91,9 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         let urls = URLContexts.map(\.url)
-        Task { @MainActor in urls.forEach { AppState.shared.handleOpen($0) } }
+        Task { @MainActor in
+            AppState.shared.openLog("openURLContexts: \(urls.count)")
+            urls.forEach { AppState.shared.handleOpen($0) }
+        }
     }
 }
