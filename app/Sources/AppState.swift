@@ -366,7 +366,12 @@ final class AppState: ObservableObject {
         switch ext {
         case "ipa", "tipa":
             tab = 0
-            Task { await self.importIPA(url) }
+            // Take the file out of Documents/Inbox right away, so the Inbox scan cannot import it twice.
+            guard let local = claimIncoming(url) else { return }
+            Task {
+                await self.importIPA(local, source: "Files")
+                try? Paths.fm.removeItem(at: local)
+            }
         case "p12", "pfx", "mobileprovision":
             tab = 1
             CertificateImportCoordinator.shared.receive(url)
@@ -597,10 +602,37 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Moves a file iOS handed over ("Share" → SayoSign, "Open in") into Work, or copies it when it is not ours to move.
+    /// Returns nil when another path already took it (the Inbox scan and onOpenURL can race at launch).
+    func claimIncoming(_ url: URL) -> URL? {
+        let fm = Paths.fm
+        let dst = Paths.work.appendingPathComponent(UUID().uuidString + "." + url.pathExtension.lowercased())
+        let mine = url.standardizedFileURL.path.hasPrefix(Paths.documents.standardizedFileURL.path)
+            || url.standardizedFileURL.path.hasPrefix(fm.temporaryDirectory.standardizedFileURL.path)
+        if mine {
+            return (try? fm.moveItem(at: url, to: dst)) != nil ? dst : nil
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var err: NSError?
+        var ok = false
+        // Coordinated read: makes iOS download an iCloud Drive file before we copy it.
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [.withoutChanges], error: &err) { u in
+            ok = (try? fm.copyItem(at: u, to: dst)) != nil
+        }
+        if !ok { show(err?.localizedDescription ?? L("This file is not a valid IPA")) }
+        return ok ? dst : nil
+    }
+
     func scanInbox() async {
         let fm = Paths.fm
         let docs = Paths.documents
-        guard let items = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) else { return }
+        // Files shared to SayoSign land in Documents/Inbox; pick up any that the open-URL call did not bring in.
+        let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
+        let shared = ((try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["ipa", "tipa"].contains($0.pathExtension.lowercased()) }
+        guard let top = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) else { return }
+        let items = top + shared
         var p12: URL?
         var profile: URL?
         for u in items {
