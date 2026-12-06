@@ -27,6 +27,12 @@ struct LibraryApp: Codable, Identifiable, Hashable {
     /// SHA-256 of this app packed as an IPA, as uploaded to the signing server: the next signing
     /// asks the server for it by checksum instead of packing and uploading it again.
     var remoteSHA: String? = nil
+
+    /// Stands for an app still being imported, for an upload that starts before it is described.
+    static func placeholder(id: UUID, name: String) -> LibraryApp {
+        LibraryApp(id: id, name: name, bundleID: "", version: "", build: "", minOS: "", size: 0, added: Date(),
+                   source: "file", appFolder: "", hasPlugins: false, encrypted: false)
+    }
 }
 
 struct SignedApp: Codable, Identifiable, Hashable {

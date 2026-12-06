@@ -165,6 +165,17 @@ final class AppState: ObservableObject {
         let task = DownloadTask(name: url.lastPathComponent, progress: 0, status: L("Importing"))
         downloads.append(task)
         defer { downloads.removeAll { $0.id == task.id } }
+        // Signing on the server: the IPA as imported goes up right away, next to the unpacking,
+        // so signing later neither repacks nor waits for the upload.
+        var early: Task<String, Error>?
+        if origin == nil, settings.remoteSigning, RemoteSigner.isConfigured(settings) {
+            let copy = Paths.work.appendingPathComponent("up-" + id.uuidString + ".ipa")
+            // A clone on APFS: instant and takes no space.
+            if (try? Paths.fm.copyItem(at: url, to: copy)) != nil {
+                let stub = LibraryApp.placeholder(id: id, name: url.deletingPathExtension().lastPathComponent)
+                early = Task { try await self.uploadLibraryIPA(stub, original: copy) { _ in } }
+            }
+        }
         do {
             let app: LibraryApp = try await Task.detached(priority: .userInitiated) {
                 try SayoCore.unzip(url, to: dest) { f in
@@ -178,14 +189,19 @@ final class AppState: ObservableObject {
                 a.originURL = origin?.absoluteString
                 return a
             }.value
-            library.insert(app, at: 0)
+            var stored = app
+            if let sha = RemoteSigner.earlySHA.removeValue(forKey: id) { stored.remoteSHA = sha }
+            library.insert(stored, at: 0)
             save()
             show(LF("Imported %@", app.name))
-            // Signing on the server: send it there now, so signing later does not wait for the upload.
-            if origin == nil, settings.remoteSigning, RemoteSigner.isConfigured(settings) {
+            if early == nil, origin == nil, settings.remoteSigning, RemoteSigner.isConfigured(settings) {
                 Task { _ = try? await self.uploadLibraryIPA(app) { _ in } }
             }
         } catch {
+            if early != nil {
+                RemoteSigner.ipaUploads[id]?.task?.cancel()
+                try? Paths.fm.removeItem(at: Paths.work.appendingPathComponent("up-" + id.uuidString + ".ipa"))
+            }
             try? Paths.fm.removeItem(at: dest)
             show(error.localizedDescription)
         }
@@ -275,6 +291,8 @@ final class AppState: ObservableObject {
 
     func deleteLibrary(_ app: LibraryApp) {
         try? Paths.fm.removeItem(at: Paths.library.appendingPathComponent(app.id.uuidString))
+        RemoteSigner.ipaUploads[app.id]?.task?.cancel()
+        try? Paths.fm.removeItem(at: Paths.work.appendingPathComponent("up-" + app.id.uuidString + ".ipa"))
         library.removeAll { $0.id == app.id }
         save()
     }

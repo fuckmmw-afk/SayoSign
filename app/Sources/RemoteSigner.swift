@@ -22,6 +22,8 @@ enum RemoteSigner {
         }
     }
     @MainActor static var ipaUploads: [UUID: IPAUpload] = [:]
+    /// Uploads of a fresh import that finished before the app reached the library.
+    @MainActor static var earlySHA: [UUID: String] = [:]
 
     /// Keeps SayoSign running in the background while anything talks to the server.
     @MainActor private static var holds = 0
@@ -86,22 +88,57 @@ enum RemoteSigner {
         var http: HTTPURLResponse
     }
 
-    final class SendProgress: NSObject, URLSessionTaskDelegate {
-        let handler: (Int64) -> Void
-        init(_ handler: @escaping (Int64) -> Void) { self.handler = handler }
+    /// Sends each task's upload progress to its own handler; one session for all requests,
+    /// so connections (TLS, HTTP/2 to Cloudflare) are reused between parts.
+    final class Transport: NSObject, URLSessionTaskDelegate {
+        private var handlers: [Int: (Int64) -> Void] = [:]
+        private let lock = NSLock()
+        lazy var session: URLSession = {
+            let c = URLSessionConfiguration.default
+            // Idle timeout per request: a part that stalls this long is retried from where the
+            // server says it stopped. The whole transfer has no short limit.
+            c.timeoutIntervalForRequest = 120
+            c.timeoutIntervalForResource = 6 * 3600
+            c.waitsForConnectivity = false
+            c.requestCachePolicy = .reloadIgnoringLocalCacheData
+            c.urlCache = nil
+            c.httpMaximumConnectionsPerHost = 4
+            return URLSession(configuration: c, delegate: self, delegateQueue: nil)
+        }()
+        func set(_ id: Int, _ h: ((Int64) -> Void)?) {
+            lock.lock(); handlers[id] = h; lock.unlock()
+        }
         func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                         totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-            handler(totalBytesSent)
+            lock.lock(); let h = handlers[task.taskIdentifier]; lock.unlock()
+            h?(totalBytesSent)
+        }
+    }
+    static let transport = Transport()
+
+    /// Errors worth another try: the network, timeouts, Cloudflare/nginx hiccups.
+    static func isTransient(_ e: Error) -> Bool {
+        guard let u = e as? URLError else { return false }
+        switch u.code {
+        case .cancelled, .userAuthenticationRequired, .badURL, .unsupportedURL: return false
+        default: return true
         }
     }
 
+    /// Exponential backoff with jitter: about 1, 2, 4, 8, 16 s, then 20 s.
+    static func backoff(_ attempt: Int) async throws {
+        let base = min(20.0, pow(2.0, Double(max(0, attempt - 1))))
+        let s = base * Double.random(in: 0.75...1.25)
+        try await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
+    }
+
     static func request(_ method: String, _ path: String, settings: AppSettings, json: Any? = nil, body: Data? = nil,
-                        sent: ((Int64) -> Void)? = nil) async throws -> Response {
+                        timeout: TimeInterval? = nil, sent: ((Int64) -> Void)? = nil) async throws -> Response {
         let root = try base(settings)
         guard let url = URL(string: root + path) else { throw SayoError(L("Invalid URL")) }
         var r = URLRequest(url: url)
         r.httpMethod = method
-        r.timeoutInterval = body != nil ? 600 : 60
+        r.timeoutInterval = timeout ?? (body != nil ? 120 : 30)
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         r.setValue("SayoSign/1.0", forHTTPHeaderField: "User-Agent")
         var payload: Data?
@@ -112,23 +149,50 @@ enum RemoteSigner {
             payload = b
             r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         }
-        let data: Data
-        let resp: URLResponse
-        if let p = payload {
-            let delegate = SendProgress { sent?($0) }
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            defer { session.finishTasksAndInvalidate() }
-            (data, resp) = try await session.upload(for: r, from: p)
-        } else {
-            (data, resp) = try await URLSession.shared.data(for: r)
+        // Reads are safe to repeat, so a lost answer is simply asked again.
+        let idempotent = method == "GET" || method == "HEAD"
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                let (data, resp) = try await send(r, payload: payload, sent: sent)
+                guard let http = resp as? HTTPURLResponse else { throw SayoError(L("The signing server did not answer")) }
+                // Cloudflare 52x / nginx 502-504 while the service restarts: try again.
+                if idempotent, [502, 503, 504, 520, 521, 522, 523, 524].contains(http.statusCode), attempt < 5 {
+                    try await backoff(attempt)
+                    continue
+                }
+                let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+                if http.statusCode == 401 { throw SayoError(L("The signing server refused the key. Check it in Settings → Signing server.")) }
+                if http.statusCode == 403 || (http.statusCode >= 500 && obj.isEmpty) {
+                    throw SayoError(LF("The signing server is unavailable (HTTP %ld)", http.statusCode))
+                }
+                return Response(status: http.statusCode, json: obj, http: http)
+            } catch {
+                if idempotent, isTransient(error), attempt < 5 {
+                    try await backoff(attempt)
+                    continue
+                }
+                throw error
+            }
         }
-        guard let http = resp as? HTTPURLResponse else { throw SayoError(L("The signing server did not answer")) }
-        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        if http.statusCode == 401 { throw SayoError(L("The signing server refused the key. Check it in Settings → Signing server.")) }
-        if http.statusCode == 403 || (http.statusCode >= 500 && obj.isEmpty) {
-            throw SayoError(LF("The signing server is unavailable (HTTP %ld)", http.statusCode))
+    }
+
+    private static func send(_ r: URLRequest, payload: Data?, sent: ((Int64) -> Void)?) async throws -> (Data, URLResponse) {
+        let s = transport.session
+        guard let p = payload else { return try await s.data(for: r) }
+        // A plain upload task so its id is known for progress before it starts.
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, URLResponse), Error>) in
+            var task: URLSessionUploadTask!
+            task = s.uploadTask(with: r, from: p) { data, resp, err in
+                transport.set(task.taskIdentifier, nil)
+                if let e = err { c.resume(throwing: e); return }
+                guard let resp else { c.resume(throwing: URLError(.badServerResponse)); return }
+                c.resume(returning: (data ?? Data(), resp))
+            }
+            transport.set(task.taskIdentifier, sent)
+            task.resume()
         }
-        return Response(status: http.statusCode, json: obj, http: http)
     }
 
     static func ping(_ settings: AppSettings) async throws -> Info {
@@ -159,8 +223,13 @@ enum RemoteSigner {
     }
 
     /// Uploads a file unless the server has it already, resuming a part-done upload.
-    static func upload(_ file: URL, settings: AppSettings, progress: ((Double) -> Void)? = nil) async throws -> String {
-        let sha = try sha256(file)
+    /// Parts adapt to the network: they aim at ~12 s each (1–48 MB), so a slow or VPN uplink never
+    /// sends a part long enough to time out, and a fast one is not slowed by many small requests.
+    /// A failed part is retried with exponential backoff from the offset the server reports;
+    /// only 8 failures in a row without any progress give up.
+    static func upload(_ file: URL, sha known: String? = nil, settings: AppSettings,
+                       progress: ((Double) -> Void)? = nil) async throws -> String {
+        let sha = try known ?? sha256(file)
         let total = fileSize(file)
         let head = try await request("HEAD", "/blobs/\(sha)", settings: settings)
         if head.status == 200 { progress?(1); return sha }
@@ -168,30 +237,51 @@ enum RemoteSigner {
         if offset > total { offset = 0 }
         let h = try FileHandle(forReadingFrom: file)
         defer { try? h.close() }
+        let mb = 1024 * 1024
+        var partSize = 4 * mb
         var failures = 0
         while offset < total || total == 0 {
+            try Task.checkCancellation()
             try h.seek(toOffset: UInt64(offset))
-            let part = try h.read(upToCount: chunk) ?? Data()
+            let part = try h.read(upToCount: partSize) ?? Data()
             let start = offset
+            let began = Date()
+            var err: Error?
             do {
-                let r = try await request("PUT", "/blobs/\(sha)?offset=\(offset)&total=\(total)", settings: settings, body: part) { sent in
+                let r = try await request("PUT", "/blobs/\(sha)?offset=\(offset)&total=\(total)", settings: settings, body: part,
+                                          timeout: 120) { sent in
                     if total > 0 { progress?(Double(start + sent) / Double(total)) }
                 }
                 if r.json["complete"] as? Bool == true { break }
                 if let o = (r.json["offset"] as? NSNumber)?.int64Value {
+                    // 409 (wrong offset) also lands here: carry on where the server is.
+                    if o > offset { failures = 0 }
                     offset = o
+                    if r.status == 200 {
+                        let secs = max(0.3, Date().timeIntervalSince(began))
+                        let speed = Double(part.count) / secs
+                        let next = Int(speed * 12) / mb * mb
+                        partSize = min(48 * mb, max(mb, min(next, partSize * 2)))
+                    }
+                } else if r.status >= 500 || r.status == 408 || r.status == 429 {
+                    err = SayoError(r.json["error"] as? String ?? "HTTP \(r.status)")
                 } else {
                     throw SayoError(r.json["error"] as? String ?? "HTTP \(r.status)")
                 }
-                failures = 0
-            } catch let e as URLError {
-                // Weak mobile network: retry the part; the server tells where to go on.
+            } catch {
+                guard isTransient(error) else { throw error }
+                err = error
+                partSize = max(mb, partSize / 2)
+            }
+            if let e = err {
                 failures += 1
-                if failures > 4 { throw e }
-                try await Task.sleep(nanoseconds: UInt64(failures) * 2_000_000_000)
+                if failures >= 8 { throw e }
+                try await backoff(failures)
                 let again = try await request("HEAD", "/blobs/\(sha)", settings: settings)
                 if again.status == 200 { break }
-                offset = Int64(again.http.value(forHTTPHeaderField: "X-Upload-Offset") ?? "0") ?? 0
+                let o = Int64(again.http.value(forHTTPHeaderField: "X-Upload-Offset") ?? "0") ?? 0
+                if o > offset { failures = 0 }
+                offset = min(o, total)
             }
             if total == 0 { break }
         }
@@ -395,11 +485,14 @@ extension AppState {
         return local
     }
 
-    /// Packs a library app as an IPA and uploads it, once: a later call finds it on the server by
-    /// checksum, and a call while an upload is running (started at import) joins that upload.
-    func uploadLibraryIPA(_ app: LibraryApp, progress: @escaping @MainActor (Double) -> Void) async throws -> String {
+    /// Uploads a library app once: a later call finds it on the server by checksum, and a call
+    /// while an upload is running (started at import) joins that upload. `original` is the IPA
+    /// file the app was imported from: it goes up as it is, while the import is still unpacking,
+    /// with no repacking. Without it the library folder is packed with fast deflate first.
+    func uploadLibraryIPA(_ app: LibraryApp, original: URL? = nil,
+                          progress: @escaping @MainActor (Double) -> Void) async throws -> String {
         let settings = self.settings
-        if let known = library.first(where: { $0.id == app.id })?.remoteSHA,
+        if original == nil, let known = library.first(where: { $0.id == app.id })?.remoteSHA,
            let head = try? await RemoteSigner.request("HEAD", "/blobs/\(known)", settings: settings), head.status == 200 {
             progress(1)
             return known
@@ -417,25 +510,50 @@ extension AppState {
                     RemoteSigner.release()
                     RemoteSigner.ipaUploads[id] = nil
                 }
-                let dir = Paths.library.appendingPathComponent(id.uuidString, isDirectory: true)
-                let zip = Paths.work.appendingPathComponent(UUID().uuidString + ".ipa")
-                defer { try? Paths.fm.removeItem(at: zip) }
-                // Fast deflate: about half the bytes of a stored zip for little CPU.
-                try await Task.detached { try SayoCore.zip(dir, to: zip, level: 1) }.value
-                let sha = try await RemoteSigner.upload(zip, settings: settings) { f in
-                    Task { @MainActor in up.report(f) }
+                // The imported IPA itself, also when an upload of it broke off earlier: the server
+                // kept the part already sent, so this goes on from there.
+                let kept = Paths.work.appendingPathComponent("up-" + id.uuidString + ".ipa")
+                let file: URL
+                if let o = original {
+                    file = o
+                } else if Paths.fm.fileExists(atPath: kept.path) {
+                    file = kept
+                } else {
+                    let dir = Paths.library.appendingPathComponent(id.uuidString, isDirectory: true)
+                    file = Paths.work.appendingPathComponent(UUID().uuidString + ".ipa")
+                    // Fast deflate: about half the bytes of a stored zip for little CPU.
+                    try await Task.detached { try SayoCore.zip(dir, to: file, level: 1) }.value
                 }
-                if let i = self.library.firstIndex(where: { $0.id == id }) {
-                    self.library[i].remoteSHA = sha
-                    self.save()
+                let isKept = file.lastPathComponent == kept.lastPathComponent
+                let sha = try await Task.detached { try RemoteSigner.sha256(file) }.value
+                let done: String
+                do {
+                    done = try await RemoteSigner.upload(file, sha: sha, settings: settings) { f in
+                        Task { @MainActor in up.report(f) }
+                    }
+                } catch {
+                    if !isKept { try? Paths.fm.removeItem(at: file) }
+                    throw error
                 }
-                return sha
+                try? Paths.fm.removeItem(at: file)
+                self.rememberRemoteSHA(done, for: id)
+                return done
             }
         }
         up.listeners.append(progress)
         progress(up.fraction)
         guard let task = up.task else { throw SayoError(L("Signing failed")) }
         return try await task.value
+    }
+
+    /// The checksum may come before the import has put the app in the library.
+    func rememberRemoteSHA(_ sha: String, for id: UUID) {
+        if let i = library.firstIndex(where: { $0.id == id }) {
+            library[i].remoteSHA = sha
+            save()
+        } else {
+            RemoteSigner.earlySHA[id] = sha
+        }
     }
 
     private func waitForJob(_ id: String, settings: AppSettings, serverStart: Double,
