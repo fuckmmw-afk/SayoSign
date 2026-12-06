@@ -498,7 +498,10 @@ int sayo_sign_app(const char *app, const uint8_t *provision, size_t provision_le
 
     char pp[4096];
     path_join(pp, sizeof pp, app, "PlugIns");
-    if (o->remove_plugins || (!wildcard && is_dir(pp))) {
+    /* Extensions stay with an explicit profile too: each appex is signed with the same profile
+     * and entitlements as the app (iOS checks entitlements against the embedded profile), which
+     * keeps VPN tunnels, widgets and share extensions working. Removed only on request. */
+    if (o->remove_plugins) {
         rmtree(pp);
         path_join(pp, sizeof pp, app, "Extensions");
         rmtree(pp);

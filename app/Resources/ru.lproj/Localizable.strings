@@ -190,7 +190,7 @@
 "This Apple ID has no developer team" = "У этого Apple ID нет команды разработчика";
 "This IPA is encrypted and will not run. Use a decrypted IPA." = "Этот IPA зашифрован и не запустится. Нужен расшифрованный IPA.";
 "This file is not a valid IPA" = "Это не IPA-файл";
-"This profile only allows %@, the bundle ID will be replaced and app extensions removed." = "Профиль разрешает только %@ — bundle ID будет заменён, а расширения удалены.";
+"This profile only allows %@, the bundle ID will be replaced; app extensions are signed with the same profile." = "Профиль разрешает только %@, bundle ID будет заменён; расширения подписываются тем же профилем.";
 "This profile was not made for this certificate" = "Этот профиль выпущен не для этого сертификата";
 "This source is not valid JSON" = "Этот источник — не JSON";
 "Try another search or refresh your sources." = "Попробуй другой запрос или обнови источники.";
@@ -287,7 +287,7 @@
 "This app got SayoSign's own bundle ID (%@), so installing it would replace SayoSign and iOS refuses. Sign SayoSign with another certificate, or use an Apple ID or a wildcard certificate for this app." = "У этого приложения тот же bundle ID, что у самого SayoSign (%@): установка заменила бы SayoSign, и iOS отказывает. Подпиши SayoSign другим сертификатом или подпиши это приложение через Apple ID или wildcard-сертификат.";
 "SayoSign itself has this bundle ID. An app signed with this certificate cannot be installed while SayoSign uses the same ID." = "У самого SayoSign такой же bundle ID. Приложение, подписанное этим сертификатом, не установится, пока SayoSign использует тот же ID.";
 "Keep the app's own bundle ID" = "Оставить свой bundle ID";
-"This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are removed." = "Профиль выписан на %@. Приложение сохранит свой bundle ID, поэтому можно ставить несколько приложений рядом; расширения приложения удаляются.";
+"This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are signed with the same profile." = "Профиль выписан на %@. Приложение сохранит свой bundle ID, поэтому можно ставить несколько приложений рядом; расширения подписываются тем же профилем.";
 "Apple's profile does not include the UDID %@. Check the UDID in Certificates → Manage Apple ID account and sign in again with the right one." = "Профиль от Apple не содержит UDID %@. Проверь UDID в «Сертификаты → Управление аккаунтом Apple ID» и войди заново с правильным.";
 "UDID detected" = "UDID определён";
 "Apple needs this iPhone's UDID. Tap Detect: Safari downloads a profile, open Settings → Profile Downloaded → Install, and you come back here with the UDID filled in." = "Apple нужен UDID этого айфона. Нажми «Определить»: Safari скачает профиль, открой Настройки → «Профиль загружен» → «Установить», и ты вернёшься сюда с заполненным UDID.";

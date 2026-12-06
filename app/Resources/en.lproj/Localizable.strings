@@ -189,7 +189,7 @@
 "This Apple ID has no developer team" = "This Apple ID has no developer team";
 "This IPA is encrypted and will not run. Use a decrypted IPA." = "This IPA is encrypted and will not run. Use a decrypted IPA.";
 "This file is not a valid IPA" = "This file is not a valid IPA";
-"This profile only allows %@, the bundle ID will be replaced and app extensions removed." = "This profile only allows %@, the bundle ID will be replaced and app extensions removed.";
+"This profile only allows %@, the bundle ID will be replaced; app extensions are signed with the same profile." = "This profile only allows %@, the bundle ID will be replaced; app extensions are signed with the same profile.";
 "This profile was not made for this certificate" = "This profile was not made for this certificate";
 "This source is not valid JSON" = "This source is not valid JSON";
 "Try another search or refresh your sources." = "Try another search or refresh your sources.";
@@ -286,7 +286,7 @@
 "This app got SayoSign's own bundle ID (%@), so installing it would replace SayoSign and iOS refuses. Sign SayoSign with another certificate, or use an Apple ID or a wildcard certificate for this app." = "This app got SayoSign's own bundle ID (%@), so installing it would replace SayoSign and iOS refuses. Sign SayoSign with another certificate, or use an Apple ID or a wildcard certificate for this app.";
 "SayoSign itself has this bundle ID. An app signed with this certificate cannot be installed while SayoSign uses the same ID." = "SayoSign itself has this bundle ID. An app signed with this certificate cannot be installed while SayoSign uses the same ID.";
 "Keep the app's own bundle ID" = "Keep the app's own bundle ID";
-"This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are removed." = "This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are removed.";
+"This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are signed with the same profile." = "This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are signed with the same profile.";
 "Apple's profile does not include the UDID %@. Check the UDID in Certificates → Manage Apple ID account and sign in again with the right one." = "Apple's profile does not include the UDID %@. Check the UDID in Certificates → Manage Apple ID account and sign in again with the right one.";
 "UDID detected" = "UDID detected";
 "Apple needs this iPhone's UDID. Tap Detect: Safari downloads a profile, open Settings → Profile Downloaded → Install, and you come back here with the UDID filled in." = "Apple needs this iPhone's UDID. Tap Detect: Safari downloads a profile, open Settings → Profile Downloaded → Install, and you come back here with the UDID filled in.";

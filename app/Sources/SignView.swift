@@ -105,8 +105,8 @@ struct SignView: View {
 
                 Section(header: Text(L("App")), footer: explicitBundle.map { fb in
                     Text(keepOwnID
-                         ? LF("This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are removed.", fb)
-                         : LF("This profile only allows %@, the bundle ID will be replaced and app extensions removed.", fb)
+                         ? LF("This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are signed with the same profile.", fb)
+                         : LF("This profile only allows %@, the bundle ID will be replaced; app extensions are signed with the same profile.", fb)
                            + (fb.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame
                               ? "\n\n⚠️ " + L("SayoSign itself has this bundle ID. An app signed with this certificate cannot be installed while SayoSign uses the same ID.")
                               : ""))

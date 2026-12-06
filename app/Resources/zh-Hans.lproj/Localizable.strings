@@ -189,7 +189,7 @@
 "This Apple ID has no developer team" = "此 Apple ID 没有开发者团队";
 "This IPA is encrypted and will not run. Use a decrypted IPA." = "此 IPA 已加密，无法运行。请使用已解密的 IPA。";
 "This file is not a valid IPA" = "此文件不是有效的 IPA";
-"This profile only allows %@, the bundle ID will be replaced and app extensions removed." = "此描述文件仅允许 %@，Bundle ID 将被替换，应用扩展将被移除。";
+"This profile only allows %@, the bundle ID will be replaced; app extensions are signed with the same profile." = "此描述文件仅允许 %@，bundle ID 将被替换；应用扩展使用同一描述文件签名。";
 "This profile was not made for this certificate" = "此描述文件与该证书不匹配";
 "This source is not valid JSON" = "此软件源不是有效的 JSON";
 "Try another search or refresh your sources." = "换个关键词搜索，或刷新软件源。";
@@ -286,7 +286,7 @@
 "This app got SayoSign's own bundle ID (%@), so installing it would replace SayoSign and iOS refuses. Sign SayoSign with another certificate, or use an Apple ID or a wildcard certificate for this app." = "此应用的 bundle ID 与 SayoSign 本身相同（%@），安装会替换 SayoSign，iOS 会拒绝。请用其他证书签名 SayoSign，或用 Apple ID 或通配符证书签名此应用。";
 "SayoSign itself has this bundle ID. An app signed with this certificate cannot be installed while SayoSign uses the same ID." = "SayoSign 本身使用此 bundle ID。只要 SayoSign 使用相同的 ID，用此证书签名的应用就无法安装。";
 "Keep the app's own bundle ID" = "保留应用自己的 bundle ID";
-"This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are removed." = "此描述文件为 %@ 创建。应用保留自己的 bundle ID，因此可以同时安装多个应用；应用扩展会被移除。";
+"This profile is made for %@. The app keeps its own bundle ID, so several apps can be installed side by side; app extensions are signed with the same profile." = "此描述文件为 %@ 创建。应用保留自己的 bundle ID，因此可以同时安装多个应用；应用扩展使用同一描述文件签名。";
 "Apple's profile does not include the UDID %@. Check the UDID in Certificates → Manage Apple ID account and sign in again with the right one." = "Apple 的描述文件不包含 UDID %@。请在“证书 → 管理 Apple ID 账户”中检查 UDID，并用正确的 UDID 重新登录。";
 "UDID detected" = "已获取 UDID";
 "Apple needs this iPhone's UDID. Tap Detect: Safari downloads a profile, open Settings → Profile Downloaded → Install, and you come back here with the UDID filled in." = "Apple 需要此 iPhone 的 UDID。点按“自动获取”：Safari 会下载一个描述文件，打开“设置 → 已下载描述文件 → 安装”，之后会自动返回并填好 UDID。";
